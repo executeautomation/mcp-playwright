@@ -88,52 +88,68 @@ export class PlaywrightGenerator {
     }
   }
 
+  private escapeString(value: unknown): string {
+    return String(value)
+      .replace(/\\/g, '\\\\')
+      .replace(/'/g, "\\'")
+      .replace(/\r\n/g, '\\n')
+      .replace(/\n/g, '\\n')
+      .replace(/\r/g, '\\r');
+  }
+
+  private getResponseVarName(id: unknown): string {
+    const safeId = String(id).replace(/[^a-zA-Z0-9_$]/g, '_');
+    const prefixed = /^[0-9]/.test(safeId) ? `_${safeId}` : safeId;
+    return `${prefixed}Response`;
+  }
+
   private generateNavigateStep(parameters: Record<string, unknown>): string {
     const { url, waitUntil } = parameters;
-    const options = waitUntil ? `, { waitUntil: '${waitUntil}' }` : '';
+    const options = waitUntil ? `, { waitUntil: '${this.escapeString(waitUntil)}' }` : '';
     return `
     // Navigate to URL
-    await page.goto('${url}'${options});`;
+    await page.goto('${this.escapeString(url)}'${options});`;
   }
 
   private generateFillStep(parameters: Record<string, unknown>): string {
     const { selector, value } = parameters;
     return `
     // Fill input field
-    await page.fill('${selector}', '${value}');`;
+    await page.fill('${this.escapeString(selector)}', '${this.escapeString(value)}');`;
   }
 
   private generateClickStep(parameters: Record<string, unknown>): string {
     const { selector } = parameters;
     return `
     // Click element
-    await page.click('${selector}');`;
+    await page.click('${this.escapeString(selector)}');`;
   }
 
   private generateScreenshotStep(parameters: Record<string, unknown>): string {
-    const { name, fullPage = false, path } = parameters;
+    const { name, fullPage = false } = parameters;
     const options = [];
     if (fullPage) options.push('fullPage: true');
-    if (path) options.push(`path: '${path}'`);
-    
-    const optionsStr = options.length > 0 ? `, { ${options.join(', ')} }` : '';
+
+    const optionsStr = options.length > 0 ? `, ${options.join(', ')}` : '';
     return `
     // Take screenshot
-    await page.screenshot({ path: '${name}.png'${optionsStr} });`;
+    await page.screenshot({ path: '${this.escapeString(name)}.png'${optionsStr} });`;
   }
 
   private generateExpectResponseStep(parameters: Record<string, unknown>): string {
     const { url, id } = parameters;
+    // Keep the unawaited promise so subsequent actions can trigger the response.
     return `
     // Wait for response
-    const ${id}Response = page.waitForResponse('${url}');`;
+    const ${this.getResponseVarName(id)} = page.waitForResponse('${this.escapeString(url)}');`;
   }
 
   private generateAssertResponseStep(parameters: Record<string, unknown>): string {
     const { id, value } = parameters;
-    const assertion = value 
-      ? `\n    const responseText = await ${id}Response.text();\n    expect(responseText).toContain('${value}');`
-      : `\n    expect(${id}Response.ok()).toBeTruthy();`;
+    const responseVar = this.getResponseVarName(id);
+    const assertion = value
+      ? `\n    expect(await (await ${responseVar}).text()).toContain('${this.escapeString(value)}');`
+      : `\n    expect((await ${responseVar}).ok()).toBeTruthy();`;
     return `
     // Assert response${assertion}`;
   }
@@ -142,21 +158,21 @@ export class PlaywrightGenerator {
     const { selector } = parameters;
     return `
     // Hover over element
-    await page.hover('${selector}');`;
+    await page.hover('${this.escapeString(selector)}');`;
   }
 
   private generateSelectStep(parameters: Record<string, unknown>): string {
     const { selector, value } = parameters;
     return `
     // Select option
-    await page.selectOption('${selector}', '${value}');`;
+    await page.selectOption('${this.escapeString(selector)}', '${this.escapeString(value)}');`;
   }
 
   private generateCustomUserAgentStep(parameters: Record<string, unknown>): string {
     const { userAgent } = parameters;
     return `
-    // Set custom user agent
-    await context.setUserAgent('${userAgent}');`;
+    // Set custom user agent header
+    await page.setExtraHTTPHeaders({ 'User-Agent': '${this.escapeString(userAgent)}' });`;
   }
 
   private generateTestCode(testCase: PlaywrightTestCase): string {
@@ -167,7 +183,7 @@ export class PlaywrightGenerator {
     return `
 ${imports}
 
-test('${testCase.name}', async ({ page, context }) => {
+test('${this.escapeString(testCase.name)}', async ({ page, context }) => {
   ${testCase.steps.join('\n')}
 });`;
   }
